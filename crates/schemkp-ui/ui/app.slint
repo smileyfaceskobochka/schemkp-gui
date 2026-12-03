@@ -1,0 +1,675 @@
+// Интерфейс schemkp-gui на Slint 1.19 (стиль fluent).
+//
+// Состав и поведение повторяют исходную SchemKP.exe и прежнюю egui-версию:
+// «ШиВх», «ШиВых», «Управляющие сигналы», «Осведомительные сигналы»,
+// «Стробы», «Флаги», «Режим (сигнал Mode)», «Формат чисел с ПЗ», кнопки и
+// статусная строка. Вся логика обмена — в Rust (`app.rs`); файл описывает
+// только раскладку и обратные вызовы.
+
+import { Button, GroupBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+
+// Строка редактируемого поля. Enter (accepted) применяет значение.
+component FieldRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> readonly;
+    in property <length> field-width: 210px;
+    in property <int> index;
+    in-out property <string> value;
+    callback committed(int);
+
+    spacing: 6px;
+    height: 30px;
+
+    Text {
+        width: 38px;
+        text: root.label;
+        font-size: 12px;
+        vertical-alignment: center;
+        color: Palette.foreground;
+    }
+
+    LineEdit {
+        width: root.field-width;
+        height: 28px;
+        font-size: 12px;
+        font-family: "DejaVu Sans Mono";
+        text <=> root.value;
+        read-only: root.readonly;
+        accepted(text) => {
+            root.committed(root.index);
+        }
+    }
+}
+
+// Индикатор P0…P63 / флагов: квадрат + подпись, только для чтения.
+component BitLamp inherits HorizontalLayout {
+    in property <bool> on;
+    in property <string> label;
+    in property <length> label-width: 22px;
+    in property <length> label-font-size: 10px;
+    spacing: 4px;
+
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: Palette.border;
+        background: root.on ? #2f9e44 : transparent;
+    }
+
+    Text {
+        width: root.label-width;
+        text: root.label;
+        font-size: root.label-font-size;
+        vertical-alignment: center;
+        color: Palette.foreground;
+    }
+}
+
+// Флажок Y/строба. `checked` — входное свойство, поэтому состояние всегда
+// приходит из модели Rust, а не хранится внутри элемента: правила Reset/X/Z
+// и сброс Y применяются без рассинхронизации.
+component BitCheck inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    in property <length> label-font-size: 12px;
+    callback toggled(bool);
+
+    height: 26px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 2px;
+            border-width: 1px;
+            border-color: root.checked ? Palette.accent-background : Palette.border;
+            background: root.checked ? Palette.accent-background : transparent;
+
+            Text {
+                visible: root.checked;
+                text: "✓";
+                width: parent.width;
+                height: parent.height;
+                font-size: 11px;
+                color: Palette.accent-foreground;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: root.label-font-size;
+            vertical-alignment: center;
+            color: Palette.foreground;
+        }
+    }
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => {
+            root.toggled(!root.checked);
+        }
+    }
+}
+
+// Радиокнопка. Состояние — тоже только входное свойство; выбор сообщается
+// в Rust, который обновляет состояние и, при необходимости, плату.
+component RadioChoice inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback picked();
+
+    height: 24px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: root.checked ? Palette.accent-background : Palette.border;
+            background: transparent;
+
+            Rectangle {
+                visible: root.checked;
+                width: 8px;
+                height: 8px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: Palette.accent-background;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            vertical-alignment: center;
+            color: Palette.foreground;
+        }
+    }
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => {
+            if (!root.checked) {
+                root.picked();
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Схемотехника ЭВМ. Синтез ОЧ АЛУ — SchemKP (Linux)";
+    width: 1100px;
+    height: 760px;
+    background: Palette.background;
+
+    // -- модель Y/P (64 бита) --------------------------------------------
+    in-out property <[bool]> y-bits: [];
+    in-out property <[bool]> p-bits: [];
+
+    // -- состояние -------------------------------------------------------
+    in-out property <int> flags: 0;
+    in-out property <int> strobes: 0;
+    in-out property <int> mode: 0;
+
+    // Битовые состояния — отдельными bool-свойствами: в Slint нет
+    // побитовых операторов, а 4 строба/6 флагов немного.
+    in-out property <bool> strobe-reset: false;
+    in-out property <bool> strobe-oclk: false;
+    in-out property <bool> strobe-x: false;
+    in-out property <bool> strobe-z: false;
+    in-out property <bool> flag-rdy: false;
+    in-out property <bool> flag-zf: false;
+    in-out property <bool> flag-sf: false;
+    in-out property <bool> flag-cf: false;
+    in-out property <bool> flag-prs: false;
+    in-out property <bool> flag-div0: false;
+
+    in-out property <bool> connected: false;
+    in-out property <string> link: "не подключено";
+    in-out property <string> status: "Готово";
+    in-out property <bool> status-error: false;
+    in-out property <string> mode-label: "Ручной (0)";
+    in-out property <string> flags-label: "флаги 00";
+    in-out property <string> strobes-label: "стробы 00";
+
+    // -- поля ШиВх (редактируемые) --------------------------------------
+    in-out property <string> in-hex: "00000000";
+    in-out property <string> in-dec: "0";
+    in-out property <string> in-bin: "0.00000000.00000000000000000000000";
+    in-out property <string> in-pk: "0.0000000000";
+    in-out property <string> in-ok: "0.0000000000";
+    in-out property <string> in-dk: "0.0000000000";
+    in-out property <string> in-pz: "0.00000000E+00";
+
+    // -- поля ШиВых (только чтение) -------------------------------------
+    in-out property <string> out-hex: "00000000";
+    in-out property <string> out-dec: "0";
+    in-out property <string> out-bin: "0.00000000.00000000000000000000000";
+    in-out property <string> out-pk: "0.0000000000";
+    in-out property <string> out-ok: "0.0000000000";
+    in-out property <string> out-dk: "0.0000000000";
+    in-out property <string> out-pz: "0.00000000E+00";
+
+    // -- формат чисел с ПЗ ----------------------------------------------
+    // order: 0 = S-E-F, 1 = S-F-E; characteristic: 0 = порядок, 1 = характеристика;
+    // mantissa/exponent: 0 = ДК, 1 = ПК, 2 = ОК.
+    in-out property <int> pz-order: 0;
+    in-out property <int> pz-characteristic: 0;
+    in-out property <int> pz-mantissa: 0;
+    in-out property <int> pz-exponent: 0;
+
+    // -- обратные вызовы в Rust -----------------------------------------
+    callback field-committed(int);
+    callback y-toggled(int, bool);
+    callback strobe-toggled(int, bool);
+    callback mode-changed(int);
+    callback pz-changed();
+    callback refresh-output();
+    callback refresh-p();
+    callback reset-y();
+    callback reconnect();
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                // Верхний ряд: ШиВх, ШиВых и столбец «Режим»/«Формат ПЗ».
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    GroupBox {
+                        title: " ШиВх ";
+                        width: 320px;
+                        height: 272px;
+                        content-padding: 6px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: start;
+
+                            FieldRow {
+                                label: "16сс";
+                                index: 0;
+                                field-width: 250px;
+                                value <=> root.in-hex;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                            FieldRow {
+                                label: "10cc";
+                                index: 1;
+                                field-width: 250px;
+                                value <=> root.in-dec;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                            FieldRow {
+                                label: "2сс";
+                                index: 2;
+                                field-width: 250px;
+                                value <=> root.in-bin;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                            FieldRow {
+                                label: "ПК";
+                                index: 3;
+                                field-width: 250px;
+                                value <=> root.in-pk;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                            FieldRow {
+                                label: "ОК";
+                                index: 4;
+                                field-width: 250px;
+                                value <=> root.in-ok;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                            FieldRow {
+                                label: "ДК";
+                                index: 5;
+                                field-width: 250px;
+                                value <=> root.in-dk;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                            FieldRow {
+                                label: "ПЗ";
+                                index: 6;
+                                field-width: 250px;
+                                value <=> root.in-pz;
+                                committed(i) => { root.field-committed(i); }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: " ШиВых ";
+                        width: 330px;
+                        height: 272px;
+                        content-padding: 6px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: start;
+
+                            FieldRow { label: "16сс"; readonly: true; field-width: 250px; index: -1; value <=> root.out-hex; }
+                            FieldRow { label: "10cc"; readonly: true; field-width: 250px; index: -1; value <=> root.out-dec; }
+                            FieldRow { label: "2сс"; readonly: true; field-width: 250px; index: -1; value <=> root.out-bin; }
+                            FieldRow { label: "ПК"; readonly: true; field-width: 250px; index: -1; value <=> root.out-pk; }
+                            FieldRow { label: "ОК"; readonly: true; field-width: 250px; index: -1; value <=> root.out-ok; }
+                            FieldRow { label: "ДК"; readonly: true; field-width: 250px; index: -1; value <=> root.out-dk; }
+                            FieldRow { label: "ПЗ"; readonly: true; field-width: 250px; index: -1; value <=> root.out-pz; }
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: 320px;
+                        spacing: 8px;
+                        alignment: start;
+
+                        GroupBox {
+                            title: " Режим (сигнал Mode) ";
+                            width: 320px;
+                            content-padding: 4px;
+
+                            VerticalLayout {
+                                spacing: 0;
+                                alignment: start;
+
+                                RadioChoice {
+                                    label: "Ручной (0)";
+                                    checked: root.mode == 0;
+                                    picked => { root.mode-changed(0); }
+                                }
+                                RadioChoice {
+                                    label: "Генератор (1)";
+                                    checked: root.mode == 1;
+                                    picked => { root.mode-changed(1); }
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            title: " Формат чисел с ПЗ ";
+                            width: 320px;
+                            content-padding: 4px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: start;
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+
+                                    VerticalLayout {
+                                        spacing: 0;
+                                        alignment: start;
+                                        Text { text: "Поля"; font-size: 10px; color: Palette.foreground; }
+                                        RadioChoice {
+                                            label: "S - E - F";
+                                            checked: root.pz-order == 0;
+                                            picked => { root.pz-order = 0; root.pz-changed(); }
+                                        }
+                                        RadioChoice {
+                                            label: "S - F - E";
+                                            checked: root.pz-order == 1;
+                                            picked => { root.pz-order = 1; root.pz-changed(); }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 0;
+                                        alignment: start;
+                                        Text { text: "Степень"; font-size: 10px; color: Palette.foreground; }
+                                        RadioChoice {
+                                            label: "Порядок";
+                                            checked: root.pz-characteristic == 0;
+                                            picked => { root.pz-characteristic = 0; root.pz-changed(); }
+                                        }
+                                        RadioChoice {
+                                            label: "Характеристика";
+                                            checked: root.pz-characteristic == 1;
+                                            picked => { root.pz-characteristic = 1; root.pz-changed(); }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+
+                                    VerticalLayout {
+                                        spacing: 0;
+                                        alignment: start;
+                                        Text { text: "Мантисса"; font-size: 10px; color: Palette.foreground; }
+                                        RadioChoice {
+                                            label: "ДК";
+                                            checked: root.pz-mantissa == 0;
+                                            picked => { root.pz-mantissa = 0; root.pz-changed(); }
+                                        }
+                                        RadioChoice {
+                                            label: "ПК";
+                                            checked: root.pz-mantissa == 1;
+                                            picked => { root.pz-mantissa = 1; root.pz-changed(); }
+                                        }
+                                        RadioChoice {
+                                            label: "ОК";
+                                            checked: root.pz-mantissa == 2;
+                                            picked => { root.pz-mantissa = 2; root.pz-changed(); }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 0;
+                                        alignment: start;
+                                        Text { text: "Порядок"; font-size: 10px; color: Palette.foreground; }
+                                        RadioChoice {
+                                            label: "ДК";
+                                            checked: root.pz-exponent == 0;
+                                            picked => { root.pz-exponent = 0; root.pz-changed(); }
+                                        }
+                                        RadioChoice {
+                                            label: "ПК";
+                                            checked: root.pz-exponent == 1;
+                                            picked => { root.pz-exponent = 1; root.pz-changed(); }
+                                        }
+                                        RadioChoice {
+                                            label: "ОК";
+                                            checked: root.pz-exponent == 2;
+                                            picked => { root.pz-exponent = 2; root.pz-changed(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Средний ряд: Y0…Y63 и стробы.
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    GroupBox {
+                        title: " Управляющие сигналы ";
+                        width: 830px;
+                        content-padding: 4px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: start;
+
+                            for row in 4 : HorizontalLayout {
+                                spacing: 2px;
+
+                                for col in 16 : BitCheck {
+                                    width: 48px;
+                                    label-font-size: 11px;
+                                    label: "Y" + (row * 16 + col);
+                                    checked: root.y-bits[row * 16 + col];
+                                    toggled(on) => {
+                                        root.y-toggled(row * 16 + col, on);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: 210px;
+                        spacing: 8px;
+                        alignment: start;
+
+                        GroupBox {
+                            title: " Стробы ";
+                            width: 210px;
+                            content-padding: 4px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: start;
+
+                                BitCheck {
+                                    label: "Reset";
+                                    checked: root.strobe-reset;
+                                    toggled(on) => { root.strobe-toggled(0, on); }
+                                }
+                                BitCheck {
+                                    label: "OCLK";
+                                    checked: root.strobe-oclk;
+                                    toggled(on) => { root.strobe-toggled(1, on); }
+                                }
+                                BitCheck {
+                                    label: "X";
+                                    checked: root.strobe-x;
+                                    toggled(on) => { root.strobe-toggled(2, on); }
+                                }
+                                BitCheck {
+                                    label: "Z";
+                                    checked: root.strobe-z;
+                                    toggled(on) => { root.strobe-toggled(3, on); }
+                                }
+                            }
+                        }
+
+                    }
+                }
+
+                // Нижний ряд: P0…P63 и флаги (как в исходной форме).
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    GroupBox {
+                        title: " Осведомительные сигналы ";
+                        width: 830px;
+                        content-padding: 4px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: start;
+
+                            for row in 4 : HorizontalLayout {
+                                spacing: 2px;
+
+                                for col in 16 : BitLamp {
+                                    width: 48px;
+                                    label-width: 24px;
+                                    on: root.p-bits[row * 16 + col];
+                                    label: "P" + (row * 16 + col);
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: 210px;
+                        spacing: 0;
+                        alignment: start;
+
+                        GroupBox {
+                            title: " Флаги ";
+                            width: 210px;
+                            content-padding: 4px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: start;
+
+                                BitLamp { width: 80px; label-width: 40px; label-font-size: 11px; label: "RDY"; on: root.flag-rdy; }
+                                BitLamp { width: 80px; label-width: 40px; label-font-size: 11px; label: "ZF"; on: root.flag-zf; }
+                                BitLamp { width: 80px; label-width: 40px; label-font-size: 11px; label: "SF"; on: root.flag-sf; }
+                                BitLamp { width: 80px; label-width: 40px; label-font-size: 11px; label: "CF"; on: root.flag-cf; }
+                                BitLamp { width: 80px; label-width: 40px; label-font-size: 11px; label: "ПРС"; on: root.flag-prs; }
+                                BitLamp { width: 80px; label-width: 40px; label-font-size: 11px; label: "Дел/0"; on: root.flag-div0; }
+                            }
+                        }
+                    }
+                }
+
+                // Кнопки.
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Button {
+                        text: "Обновить флаги и ШиВых";
+                        width: 230px;
+                        clicked => { root.refresh-output(); }
+                    }
+                    Button {
+                        text: "Обновить осведомительные сигналы";
+                        width: 240px;
+                        clicked => { root.refresh-p(); }
+                    }
+                    Button {
+                        text: "Сбросить все Y";
+                        width: 185px;
+                        clicked => { root.reset-y(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Palette.border;
+        }
+
+        // Статусная строка.
+        HorizontalLayout {
+            spacing: 8px;
+            padding-left: 2px;
+            padding-right: 2px;
+            height: 30px;
+
+            Text {
+                text: root.link;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                color: root.connected ? #2f9e44 : #e03131;
+            }
+
+            Text {
+                text: root.status;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                color: root.status-error ? #e03131 : Palette.foreground;
+            }
+
+            Text {
+                text: root.mode-label;
+                font-size: 11px;
+                vertical-alignment: center;
+                color: Palette.foreground;
+            }
+
+            Text {
+                text: root.flags-label;
+                font-size: 11px;
+                vertical-alignment: center;
+                color: Palette.foreground;
+            }
+
+            Text {
+                text: root.strobes-label;
+                font-size: 11px;
+                vertical-alignment: center;
+                color: Palette.foreground;
+            }
+
+            Button {
+                text: "Переподключить";
+                height: 26px;
+                clicked => { root.reconnect(); }
+            }
+        }
+    }
+}

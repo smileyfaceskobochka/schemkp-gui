@@ -1,23 +1,28 @@
-//! Окно лабораторного интерфейса (immediate mode, egui).
+//! Окно лабораторного интерфейса на Slint.
 //!
-//! Состав и поведение повторяют исходную `SchemKP.exe`:
-//! «ШиВх», «ШиВых», «Управляющие сигналы», «Осведомительные сигналы»,
-//! «Стробы», «Флаги», «Режим (сигнал Mode)», «Формат чисел с ПЗ» и три
-//! кнопки. Обмен идёт асинхронно: запись отправляется сразу, ответ моста
+//! Состав и поведение повторяют исходную `SchemKP.exe` и прежнюю
+//! egui-версию: «ШиВх», «ШиВых», «Управляющие сигналы», «Осведомительные
+//! сигналы», «Стробы», «Флаги», «Режим (сигнал Mode)», «Формат чисел с ПЗ»
+//! и кнопки. Обмен идёт асинхронно: запись отправляется сразу, ответ моста
 //! забирается таймером раз в 100 мс.
+//!
+//! Вся логика (протокол, разбор полей, правила стробов) — здесь; файл
+//! `ui/app.slint` описывает только раскладку и обратные вызовы.
 
+use crate::AppWindow;
 use schemkp_core::bridge::{
     fmt_bin, fmt_dec, fmt_dk, fmt_hex, fmt_ok, fmt_pk, fmt_pz, Bridge, Code, FieldOrder, PzFormat,
-    FLAG_NAMES, STROBE_OCLK, STROBE_RESET, STROBE_X, STROBE_Z,
+    STROBE_OCLK, STROBE_RESET, STROBE_X, STROBE_Z,
 };
-use eframe::egui;
+use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-const FIELD_MONO: f32 = 12.0;
 
 /// Что именно редактирует пользователь.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
     Hex,
     Dec,
@@ -28,19 +33,25 @@ enum Source {
     Pz,
 }
 
-/// Отложенное действие: UI только собирает события, применяет их `apply`.
-enum Action {
-    BusIn(Source),
-    YBit(usize, bool),
-    Strobe(u8, bool),
-    Mode(u8),
-    RefreshOutput,
-    RefreshP,
-    ResetY,
-    Reconnect,
+impl Source {
+    fn from_index(index: i32) -> Option<Self> {
+        Some(match index {
+            0 => Self::Hex,
+            1 => Self::Dec,
+            2 => Self::Bin,
+            3 => Self::Pk,
+            4 => Self::Ok,
+            5 => Self::Dk,
+            6 => Self::Pz,
+            _ => return None,
+        })
+    }
 }
 
-pub struct App {
+/// Состояние инструмента: то же, что было в egui-приложении, но без
+/// немедленного режима отрисовки. Модели Y/P — `Rc<VecModel<bool>>`, чтобы
+/// 64 флажка не превращались в 64 свойства.
+struct AppState {
     bridge: Option<Bridge>,
     link: String,
     status: String,
@@ -72,16 +83,13 @@ pub struct App {
 
     format: PzFormat,
     last_poll: Instant,
-    smoke: bool,
-    frames: u32,
-    /// Куда сохранить снимок окна (`--screenshot FILE.ppm`).
-    screenshot: Option<String>,
-    shot_requested: bool,
+
+    y_model: Rc<VecModel<bool>>,
+    p_model: Rc<VecModel<bool>>,
 }
 
-impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, smoke: bool, screenshot: Option<String>) -> Self {
-        setup_fonts(&cc.egui_ctx);
+impl AppState {
+    fn new() -> Self {
         let mut app = Self {
             bridge: None,
             link: "не подключено".to_owned(),
@@ -94,28 +102,27 @@ impl App {
             flags: 0,
             mode: 0,
             strobes: 0,
-            in_hex: "00000000".to_owned(),
-            in_dec: "0".to_owned(),
-            in_bin: fmt_bin(0, FieldOrder::Sef),
-            in_pk: fmt_pk(0),
-            in_ok: fmt_ok(0),
-            in_dk: fmt_dk(0),
-            in_pz: fmt_pz(0, PzFormat::default()),
-            out_hex: "00000000".to_owned(),
-            out_dec: "0".to_owned(),
-            out_bin: fmt_bin(0, FieldOrder::Sef),
-            out_pk: fmt_pk(0),
-            out_ok: fmt_ok(0),
-            out_dk: fmt_dk(0),
-            out_pz: fmt_pz(0, PzFormat::default()),
+            in_hex: String::new(),
+            in_dec: String::new(),
+            in_bin: String::new(),
+            in_pk: String::new(),
+            in_ok: String::new(),
+            in_dk: String::new(),
+            in_pz: String::new(),
+            out_hex: String::new(),
+            out_dec: String::new(),
+            out_bin: String::new(),
+            out_pk: String::new(),
+            out_ok: String::new(),
+            out_dk: String::new(),
+            out_pz: String::new(),
             format: PzFormat::default(),
             last_poll: Instant::now(),
-            smoke,
-            frames: 0,
-            screenshot,
-            shot_requested: false,
+            y_model: Rc::new(VecModel::from(vec![false; 64])),
+            p_model: Rc::new(VecModel::from(vec![false; 64])),
         };
-        app.connect();
+        app.sync_input_fields();
+        app.sync_output_fields();
         app
     }
 
@@ -133,9 +140,9 @@ impl App {
                 self.refresh_p();
             }
             Err(err) => {
-                self.link = "не подключено".to_owned();
+                self.link = "Плата стенда не подключена!".to_owned();
                 self.error = true;
-                self.status = format!("Плата стенда не подключена! ({err})");
+                self.status = format!("Проверьте USB, питание и положение MODE ({err})");
                 self.bridge = None;
             }
         }
@@ -151,26 +158,30 @@ impl App {
         self.error = false;
     }
 
-    /// Забирает ответы моста не чаще раза в 100 мс и раскладывает их по полям.
-    fn poll_bridge(&mut self) {
+    /// Забирает ответы моста не чаще раза в 100 мс и раскладывает их по
+    /// полям. Возвращает `true`, если состояние изменилось.
+    fn poll_bridge(&mut self) -> bool {
         if self.last_poll.elapsed() < POLL_INTERVAL {
-            return;
+            return false;
         }
         self.last_poll = Instant::now();
         let Some(bridge) = self.bridge.as_mut() else {
-            return;
+            return false;
         };
         let pairs = match bridge.poll() {
             Ok(pairs) => pairs,
             Err(err) => {
                 self.fail(format!("Ошибка чтения моста: {err}"));
-                return;
+                return true;
             }
         };
 
         let mut in_changed = false;
         let mut out_changed = false;
+        let mut p_changed = false;
+        let mut changed = false;
         for (reg, value) in pairs {
+            changed = true;
             match reg {
                 0x00..=0x03 => {
                     let shift = 8 * u32::from(reg);
@@ -185,6 +196,7 @@ impl App {
                 0x08..=0x0F => {
                     let shift = 8 * u32::from(reg - 0x08);
                     self.p = (self.p & !(0xFF << shift)) | (u64::from(value) << shift);
+                    p_changed = true;
                 }
                 0x11 => {
                     // Мост сообщает фактические уровни X и Z.
@@ -207,68 +219,60 @@ impl App {
         if out_changed {
             self.sync_output_fields();
         }
+        if p_changed {
+            self.sync_p_model();
+        }
+        changed
     }
 
     // -- действия ----------------------------------------------------------
 
-    fn apply(&mut self, action: Action) {
-        match action {
-            Action::BusIn(source) => self.apply_busin(source),
-            Action::YBit(index, on) => self.set_y_bit(index, on),
-            Action::Strobe(bit, on) => self.set_strobe(bit, on),
-            Action::Mode(mode) => {
-                self.mode = mode & 1;
-                if let Some(bridge) = self.bridge.as_mut() {
-                    match bridge.set_mode(self.mode) {
-                        Ok(()) => self.ok(format!("Режим ← {}", mode_name(self.mode))),
-                        Err(err) => self.fail(format!("Ошибка записи режима: {err}")),
-                    }
-                }
+    /// Разбор редактируемого поля и запись `BusIn`. `false` — значение не
+    /// разобрано; в этом случае текст остаётся как ввёл пользователь.
+    fn apply_busin(&mut self, ui: &AppWindow, source: Source) -> bool {
+        let parsed = match source {
+            Source::Hex => parse_hex(&ui.get_in_hex()),
+            Source::Dec => parse_dec(&ui.get_in_dec()),
+            Source::Bin => parse_bin(&ui.get_in_bin()),
+            Source::Pk => parse_code(&ui.get_in_pk(), Code::Pk),
+            Source::Ok => parse_code(&ui.get_in_ok(), Code::Ok),
+            Source::Dk => parse_code(&ui.get_in_dk(), Code::Dk),
+            Source::Pz => parse_pz(&ui.get_in_pz()),
+        };
+        let Some(value) = parsed else {
+            // В оригинале сообщение зависит от поля: у ПЗ — про
+            // шестнадцатеричный код, у остальных — общее.
+            if source == Source::Pz {
+                self.fail("Ошибка преобразования шестнадцатеричного числа");
+            } else {
+                self.fail("Неправильно введено число!");
             }
-            Action::RefreshOutput => self.refresh_output(),
-            Action::RefreshP => self.refresh_p(),
-            Action::ResetY => self.reset_y(),
-            Action::Reconnect => self.connect(),
-        }
-    }
+            return false;
+        };
 
-    fn refresh_output(&mut self) {
+        self.busin = value;
+        self.sync_input_fields();
         if let Some(bridge) = self.bridge.as_mut() {
-            match bridge.request_output() {
-                Ok(()) => self.ok("Запрошены флаги и ШиВых"),
-                Err(err) => self.fail(format!("Ошибка запроса: {err}")),
+            match bridge.set_busin(value) {
+                Ok(()) => self.ok(format!("ШиВх ← 0x{value:08X}")),
+                Err(err) => self.fail(format!("Ошибка записи ШиВх: {err}")),
             }
         }
+        true
     }
 
-    fn refresh_p(&mut self) {
-        if let Some(bridge) = self.bridge.as_mut() {
-            match bridge.request_p() {
-                Ok(()) => self.ok("Запрошены осведомительные сигналы"),
-                Err(err) => self.fail(format!("Ошибка запроса: {err}")),
-            }
-        }
-    }
-
-    fn reset_y(&mut self) {
-        self.y = 0;
-        if let Some(bridge) = self.bridge.as_mut() {
-            match bridge.reset_y() {
-                Ok(()) => self.ok("Все Y сброшены"),
-                Err(err) => self.fail(format!("Ошибка записи Y: {err}")),
-            }
-        }
-    }
-
-    fn set_y_bit(&mut self, index: usize, on: bool) {
-        if index >= 64 {
+    fn set_y_bit(&mut self, index: i32, on: bool) {
+        if !(0..64).contains(&index) {
             return;
         }
+        let index = index as usize;
         if on {
             self.y |= 1 << index;
         } else {
             self.y &= !(1 << index);
         }
+        self.y_model.set_row_data(index, on);
+
         let byte = (self.y >> (8 * (index / 8))) as u8;
         if let Some(bridge) = self.bridge.as_mut() {
             if let Err(err) = bridge.set_y_byte((index / 8) as u8, byte) {
@@ -280,7 +284,14 @@ impl App {
     /// Обработка строба повторяет оригинал:
     /// Reset гасит OCLK/X/Z, X и Z взаимно исключаются, а снятие X/Z
     /// не передаётся в плату (уровень снимается только встречным сигналом).
-    fn set_strobe(&mut self, bit: u8, on: bool) {
+    fn set_strobe(&mut self, index: i32, on: bool) {
+        let bit = match index {
+            0 => STROBE_RESET,
+            1 => STROBE_OCLK,
+            2 => STROBE_X,
+            3 => STROBE_Z,
+            _ => return,
+        };
         match bit {
             STROBE_RESET => {
                 self.strobes &= !(STROBE_OCLK | STROBE_X | STROBE_Z);
@@ -326,38 +337,62 @@ impl App {
         }
     }
 
-    fn apply_busin(&mut self, source: Source) {
-        let parsed = match source {
-            Source::Hex => parse_hex(&self.in_hex),
-            Source::Dec => parse_dec(&self.in_dec),
-            Source::Bin => parse_bin(&self.in_bin),
-            Source::Pk => parse_code(&self.in_pk, Code::Pk),
-            Source::Ok => parse_code(&self.in_ok, Code::Ok),
-            Source::Dk => parse_code(&self.in_dk, Code::Dk),
-            Source::Pz => parse_pz(&self.in_pz),
-        };
-        let Some(value) = parsed else {
-            // В оригинале сообщение зависит от поля: у ПЗ — про
-            // шестнадцатеричный код (0x45A32C), у остальных — общее (0x45C450).
-            if source == Source::Pz {
-                self.fail("Ошибка преобразования шестнадцатеричного числа");
-            } else {
-                self.fail("Неправильно введено число!");
-            }
-            return;
-        };
-
-        self.busin = value;
-        self.sync_input_fields();
+    fn set_mode(&mut self, mode: i32) {
+        self.mode = (mode as u8) & 1;
         if let Some(bridge) = self.bridge.as_mut() {
-            match bridge.set_busin(value) {
-                Ok(()) => self.ok(format!("ШиВх ← 0x{value:08X}")),
-                Err(err) => self.fail(format!("Ошибка записи ШиВх: {err}")),
+            match bridge.set_mode(self.mode) {
+                Ok(()) => self.ok(format!("Режим ← {}", mode_name(self.mode))),
+                Err(err) => self.fail(format!("Ошибка записи режима: {err}")),
             }
         }
     }
 
-    // -- синхронизация полей ----------------------------------------------
+    fn refresh_output(&mut self) {
+        if let Some(bridge) = self.bridge.as_mut() {
+            match bridge.request_output() {
+                Ok(()) => self.ok("Запрошены флаги и ШиВых"),
+                Err(err) => self.fail(format!("Ошибка запроса: {err}")),
+            }
+        }
+    }
+
+    fn refresh_p(&mut self) {
+        if let Some(bridge) = self.bridge.as_mut() {
+            match bridge.request_p() {
+                Ok(()) => self.ok("Запрошены осведомительные сигналы"),
+                Err(err) => self.fail(format!("Ошибка запроса: {err}")),
+            }
+        }
+    }
+
+    fn reset_y(&mut self) {
+        self.y = 0;
+        for i in 0..64 {
+            self.y_model.set_row_data(i, false);
+        }
+        if let Some(bridge) = self.bridge.as_mut() {
+            match bridge.reset_y() {
+                Ok(()) => self.ok("Все Y сброшены"),
+                Err(err) => self.fail(format!("Ошибка записи Y: {err}")),
+            }
+        }
+    }
+
+    fn set_format(&mut self, order: i32, characteristic: i32, mantissa: i32, exponent: i32) {
+        self.format = PzFormat {
+            order: if order == 1 {
+                FieldOrder::Sfe
+            } else {
+                FieldOrder::Sef
+            },
+            characteristic: characteristic == 1,
+            mantissa: code_from_index(mantissa),
+            exponent: code_from_index(exponent),
+        };
+        self.sync_formats();
+    }
+
+    // -- синхронизация -----------------------------------------------------
 
     fn sync_input_fields(&mut self) {
         self.in_hex = fmt_hex(self.busin);
@@ -384,302 +419,241 @@ impl App {
         self.sync_output_fields();
     }
 
-    // -- отрисовка ---------------------------------------------------------
-
-    fn status_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        ui.horizontal(|ui| {
-            let color = if self.bridge.is_some() {
-                egui::Color32::from_rgb(0x69, 0xC7, 0x7A)
-            } else {
-                egui::Color32::from_rgb(0xE5, 0x73, 0x73)
-            };
-            ui.colored_label(color, &self.link);
-            ui.separator();
-            let text = if self.error {
-                egui::RichText::new(&self.status).color(egui::Color32::from_rgb(0xE5, 0x73, 0x73))
-            } else {
-                egui::RichText::new(&self.status)
-            };
-            ui.label(text);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Переподключить").clicked() {
-                    actions.push(Action::Reconnect);
-                }
-                ui.monospace(format!("стробы {:02X}", self.strobes));
-                ui.monospace(format!("флаги {:02X}", self.flags));
-                ui.monospace(mode_name(self.mode));
-            });
-        });
-    }
-
-    fn busin_group(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        group(ui, " ШиВх ", 300.0, |ui| {
-            let mut apply = None;
-            egui::Grid::new("busin_fields")
-                .num_columns(2)
-                .spacing([6.0, 4.0])
-                .show(ui, |ui| {
-                    if edit_row(ui, "16сс", &mut self.in_hex) {
-                        apply = Some(Source::Hex);
-                    }
-                    if edit_row(ui, "10cc", &mut self.in_dec) {
-                        apply = Some(Source::Dec);
-                    }
-                    if edit_row(ui, "2сс", &mut self.in_bin) {
-                        apply = Some(Source::Bin);
-                    }
-                    if edit_row(ui, "ПК", &mut self.in_pk) {
-                        apply = Some(Source::Pk);
-                    }
-                    if edit_row(ui, "ОК", &mut self.in_ok) {
-                        apply = Some(Source::Ok);
-                    }
-                    if edit_row(ui, "ДК", &mut self.in_dk) {
-                        apply = Some(Source::Dk);
-                    }
-                    // Поле «ПЗ» редактируемое, как в оригинале: ввод —
-                    // шестнадцатеричный код числа с ПЗ по нажатию Enter.
-                    if edit_row(ui, "ПЗ", &mut self.in_pz) {
-                        apply = Some(Source::Pz);
-                    }
-                });
-            if let Some(source) = apply {
-                actions.push(Action::BusIn(source));
+    /// Обновляет модель P после чтения регистров. `bool`-модель — единый
+    /// источник для 64 индикаторов.
+    fn sync_p_model(&self) {
+        for i in 0..64 {
+            let on = (self.p >> i) & 1 == 1;
+            if self.p_model.row_data(i) != Some(on) {
+                self.p_model.set_row_data(i, on);
             }
-        });
-    }
-
-    fn busout_group(&mut self, ui: &mut egui::Ui) {
-        group(ui, " ШиВых ", 300.0, |ui| {
-            egui::Grid::new("busout_fields")
-                .num_columns(2)
-                .spacing([6.0, 4.0])
-                .show(ui, |ui| {
-                    read_row(ui, "16сс", &self.out_hex);
-                    read_row(ui, "10cc", &self.out_dec);
-                    read_row(ui, "2сс", &self.out_bin);
-                    read_row(ui, "ПК", &self.out_pk);
-                    read_row(ui, "ОК", &self.out_ok);
-                    read_row(ui, "ДК", &self.out_dk);
-                    read_row(ui, "ПЗ", &self.out_pz);
-                });
-        });
-    }
-
-    fn y_group(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        group(ui, " Управляющие сигналы ", 648.0, |ui| {
-            bit_grid(ui, "y_grid", self.y, true, |index, on| {
-                actions.push(Action::YBit(index, on));
-            });
-        });
-    }
-
-    fn p_group(&mut self, ui: &mut egui::Ui) {
-        group(ui, " Осведомительные сигналы ", 648.0, |ui| {
-            bit_grid(ui, "p_grid", self.p, false, |_, _| {});
-        });
-    }
-
-    fn buttons(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add_sized([230.0, 24.0], egui::Button::new("Обновить флаги и ШиВых"))
-                .clicked()
-            {
-                actions.push(Action::RefreshOutput);
-            }
-            if ui
-                .add_sized([240.0, 24.0], egui::Button::new("Обновить осведомительные сигналы"))
-                .clicked()
-            {
-                actions.push(Action::RefreshP);
-            }
-            if ui
-                .add_sized([185.0, 24.0], egui::Button::new("Сбросить все Y"))
-                .clicked()
-            {
-                actions.push(Action::ResetY);
-            }
-        });
-    }
-
-    fn mode_group(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        group(ui, " Режим (сигнал Mode) ", 236.0, |ui| {
-            let mut mode = self.mode;
-            ui.radio_value(&mut mode, 0, "Ручной (0)");
-            ui.radio_value(&mut mode, 1, "Генератор (1)");
-            if mode != self.mode {
-                actions.push(Action::Mode(mode));
-            }
-        });
-    }
-
-    fn pz_group(&mut self, ui: &mut egui::Ui) {
-        group(ui, " Формат чисел с ПЗ ", 236.0, |ui| {
-            let mut changed = false;
-
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Поля").small().weak());
-                    let mut order = match self.format.order {
-                        FieldOrder::Sef => 0,
-                        FieldOrder::Sfe => 1,
-                    };
-                    changed |= ui.radio_value(&mut order, 0, "S - E - F").changed();
-                    changed |= ui.radio_value(&mut order, 1, "S - F - E").changed();
-                    self.format.order = if order == 0 {
-                        FieldOrder::Sef
-                    } else {
-                        FieldOrder::Sfe
-                    };
-                });
-                ui.add_space(8.0);
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Степень").small().weak());
-                    let mut exp = usize::from(self.format.characteristic);
-                    changed |= ui.radio_value(&mut exp, 0, "Порядок").changed();
-                    changed |= ui.radio_value(&mut exp, 1, "Характеристика").changed();
-                    self.format.characteristic = exp == 1;
-                });
-            });
-
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Мантисса").small().weak());
-                    changed |= code_radios(ui, &mut self.format.mantissa);
-                });
-                ui.add_space(8.0);
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Порядок").small().weak());
-                    changed |= code_radios(ui, &mut self.format.exponent);
-                });
-            });
-
-            if changed {
-                self.sync_formats();
-            }
-        });
-    }
-
-    fn strobes_group(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        group(ui, " Стробы ", 92.0, |ui| {
-            for (mask, name) in [
-                (STROBE_RESET, "Reset"),
-                (STROBE_OCLK, "OCLK"),
-                (STROBE_X, "X"),
-                (STROBE_Z, "Z"),
-            ] {
-                let mut on = self.strobes & mask != 0;
-                if ui.checkbox(&mut on, name).changed() {
-                    actions.push(Action::Strobe(mask, on));
-                }
-            }
-        });
-    }
-
-    fn flags_group(&mut self, ui: &mut egui::Ui) {
-        group(ui, " Флаги ", 92.0, |ui| {
-            for (bit, name) in FLAG_NAMES.iter().enumerate() {
-                let mut on = self.flags >> bit & 1 == 1;
-                // Оригинал позволяет «щёлкнуть» флаг, но тут же возвращает
-                // состояние из регистра — то есть поле только для чтения.
-                let _ = ui.checkbox(&mut on, *name);
-            }
-        });
+        }
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.poll_bridge();
-
-        let mut actions = Vec::new();
-
-        egui::Panel::bottom("statusbar")
-            .resizable(false)
-            .show(ui, |ui| self.status_bar(ui, &mut actions));
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                // Раскладка повторяет исходную форму: сверху «ШиВх»,
-                // «ШиВых» и столбец «Режим»/«Формат чисел с ПЗ», ниже —
-                // «Управляющие сигналы» со «Стробами», затем
-                // «Осведомительные сигналы» с «Флагами».
-                ui.vertical(|ui| {
-                    ui.horizontal_top(|ui| {
-                        self.busin_group(ui, &mut actions);
-                        ui.add_space(4.0);
-                        self.busout_group(ui);
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            self.mode_group(ui, &mut actions);
-                            ui.add_space(6.0);
-                            self.pz_group(ui);
-                        });
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal_top(|ui| {
-                        self.y_group(ui, &mut actions);
-                        ui.add_space(8.0);
-                        self.strobes_group(ui, &mut actions);
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal_top(|ui| {
-                        self.p_group(ui);
-                        ui.add_space(8.0);
-                        self.flags_group(ui);
-                    });
-                    self.buttons(ui, &mut actions);
-                });
-            });
-        });
-
-        for action in actions {
-            self.apply(action);
-        }
-
-        if self.screenshot.is_some() {
-            // Снимок делается после того, как окно и шрифты устоялись.
-            if self.frames == 12 && !self.shot_requested {
-                self.shot_requested = true;
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(
-                    egui::UserData::default(),
-                ));
-            }
-            let shot = ui.ctx().input(|input| {
-                input.events.iter().find_map(|event| match event {
-                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                    _ => None,
-                })
-            });
-            if let Some(image) = shot {
-                if let Some(path) = self.screenshot.take() {
-                    match write_ppm(&path, &image) {
-                        Ok(()) => eprintln!("снимок сохранён: {path}"),
-                        Err(err) => eprintln!("не удалось сохранить снимок: {err}"),
-                    }
-                }
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            self.frames += 1;
-            if self.frames > 120 {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-
-        if self.smoke {
-            self.frames += 1;
-            if self.frames > 40 {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-        // Мост отвечает асинхронно — окно должно проснуться для опроса.
-        ui.ctx().request_repaint_after(POLL_INTERVAL);
+/// Подключает обработчики Slint к состоянию и возвращает состояние.
+fn attach(ui: &AppWindow) -> Rc<RefCell<AppState>> {
+    let state = Rc::new(RefCell::new(AppState::new()));
+    {
+        let state = state.borrow();
+        ui.set_y_bits(ModelRc::from(state.y_model.clone()));
+        ui.set_p_bits(ModelRc::from(state.p_model.clone()));
     }
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_field_committed(move |index| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(source) = Source::from_index(index) else { return };
+        let mut state = st.borrow_mut();
+        if state.apply_busin(&ui, source) {
+            push_all(&ui, &state);
+        } else {
+            push_status(&ui, &state);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_y_toggled(move |index, on| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.set_y_bit(index, on);
+        push_status(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_strobe_toggled(move |index, on| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.set_strobe(index, on);
+        push_all(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_mode_changed(move |mode| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.set_mode(mode);
+        push_all(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_pz_changed(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.set_format(
+            ui.get_pz_order(),
+            ui.get_pz_characteristic(),
+            ui.get_pz_mantissa(),
+            ui.get_pz_exponent(),
+        );
+        push_all(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_refresh_output(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.refresh_output();
+        push_status(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_refresh_p(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.refresh_p();
+        push_status(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_reset_y(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.reset_y();
+        push_all(&ui, &state);
+    });
+
+    let ui_weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_reconnect(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut state = st.borrow_mut();
+        state.connect();
+        push_all(&ui, &state);
+    });
+
+    state
 }
 
-// -- вспомогательные элементы ---------------------------------------------
+/// Запускает окно: начальное подключение, таймер опроса, smoke/скриншот.
+pub fn run(
+    ui: AppWindow,
+    smoke: bool,
+    screenshot: Option<String>,
+) -> Result<(), slint::PlatformError> {
+    let state = attach(&ui);
+    {
+        let mut state = state.borrow_mut();
+        state.connect();
+        push_all(&ui, &state);
+    }
+
+    // Мост отвечает асинхронно — опрашиваем его раз в 100 мс.
+    let poll_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        poll_timer.start(TimerMode::Repeated, POLL_INTERVAL, move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if state.poll_bridge() {
+                push_all(&ui, &state);
+            }
+        });
+    }
+
+    if smoke {
+        Timer::single_shot(Duration::from_millis(1200), || {
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    // Снимок окна: ждём несколько кадров, затем сохраняем PPM и закрываемся.
+    let shot_timer = Timer::default();
+    if let Some(path) = screenshot {
+        let ui_weak = ui.as_weak();
+        let mut frames = 0u32;
+        let mut done = false;
+        shot_timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+            if done {
+                return;
+            }
+            frames += 1;
+            if frames < 8 {
+                return;
+            }
+            done = true;
+            let Some(ui) = ui_weak.upgrade() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            match ui.window().take_snapshot() {
+                Ok(buffer) => match write_ppm(&path, &buffer) {
+                    Ok(()) => eprintln!("снимок сохранён: {path}"),
+                    Err(err) => eprintln!("не удалось сохранить снимок: {err}"),
+                },
+                Err(err) => eprintln!("не удалось получить снимок окна: {err}"),
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    ui.run()
+}
+
+// -- обновление свойств Slint ---------------------------------------------
+
+fn push_status(ui: &AppWindow, state: &AppState) {
+    ui.set_connected(state.bridge.is_some());
+    ui.set_link(state.link.clone().into());
+    ui.set_status(state.status.clone().into());
+    ui.set_status_error(state.error);
+}
+
+fn push_all(ui: &AppWindow, state: &AppState) {
+    push_status(ui, state);
+
+    ui.set_flags(i32::from(state.flags));
+    ui.set_strobes(i32::from(state.strobes));
+    ui.set_mode(i32::from(state.mode));
+    ui.set_mode_label(mode_name(state.mode).into());
+    ui.set_flags_label(format!("флаги {:02X}", state.flags).into());
+    ui.set_strobes_label(format!("стробы {:02X}", state.strobes).into());
+
+    ui.set_strobe_reset(state.strobes & STROBE_RESET != 0);
+    ui.set_strobe_oclk(state.strobes & STROBE_OCLK != 0);
+    ui.set_strobe_x(state.strobes & STROBE_X != 0);
+    ui.set_strobe_z(state.strobes & STROBE_Z != 0);
+
+    ui.set_flag_rdy(state.flags & 1 != 0);
+    ui.set_flag_zf(state.flags & 2 != 0);
+    ui.set_flag_sf(state.flags & 4 != 0);
+    ui.set_flag_cf(state.flags & 8 != 0);
+    ui.set_flag_prs(state.flags & 16 != 0);
+    ui.set_flag_div0(state.flags & 32 != 0);
+
+    ui.set_in_hex(state.in_hex.clone().into());
+    ui.set_in_dec(state.in_dec.clone().into());
+    ui.set_in_bin(state.in_bin.clone().into());
+    ui.set_in_pk(state.in_pk.clone().into());
+    ui.set_in_ok(state.in_ok.clone().into());
+    ui.set_in_dk(state.in_dk.clone().into());
+    ui.set_in_pz(state.in_pz.clone().into());
+
+    ui.set_out_hex(state.out_hex.clone().into());
+    ui.set_out_dec(state.out_dec.clone().into());
+    ui.set_out_bin(state.out_bin.clone().into());
+    ui.set_out_pk(state.out_pk.clone().into());
+    ui.set_out_ok(state.out_ok.clone().into());
+    ui.set_out_dk(state.out_dk.clone().into());
+    ui.set_out_pz(state.out_pz.clone().into());
+
+    ui.set_pz_order(match state.format.order {
+        FieldOrder::Sef => 0,
+        FieldOrder::Sfe => 1,
+    });
+    ui.set_pz_characteristic(if state.format.characteristic { 1 } else { 0 });
+    ui.set_pz_mantissa(code_index(state.format.mantissa));
+    ui.set_pz_exponent(code_index(state.format.exponent));
+}
 
 fn mode_name(mode: u8) -> &'static str {
     if mode & 1 == 1 {
@@ -689,109 +663,37 @@ fn mode_name(mode: u8) -> &'static str {
     }
 }
 
-/// Рамка группы с заголовком.
-fn group<R>(
-    ui: &mut egui::Ui,
-    title: &str,
-    width: f32,
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    egui::Frame::group(ui.style())
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            // Ширина фиксируется, чтобы сетки не растягивались на всё окно.
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(width);
-                    ui.label(egui::RichText::new(title).strong());
-                    ui.add_space(2.0);
-                    add(ui)
-                },
-            )
-            .inner
-        })
-        .inner
-}
-
-fn field_style() -> egui::FontId {
-    egui::FontId::monospace(FIELD_MONO)
-}
-
-/// Строка редактируемого поля. Возвращает `true`, если нажат Enter.
-fn edit_row(ui: &mut egui::Ui, label: &str, text: &mut String) -> bool {
-    ui.label(label);
-    let response = ui.add(
-        egui::TextEdit::singleline(text)
-            .font(field_style())
-            .desired_width(200.0),
-    );
-    ui.end_row();
-    response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-}
-
-/// Строка поля только для чтения (как `ReadOnly` в оригинале).
-fn read_row(ui: &mut egui::Ui, label: &str, text: &str) {
-    ui.label(label);
-    let mut copy = text.to_owned();
-    ui.add(
-        egui::TextEdit::singleline(&mut copy)
-            .font(field_style())
-            .desired_width(250.0)
-            .interactive(false),
-    );
-    ui.end_row();
-}
-
-/// Сетка 4×16 чекбоксов «Y0…Y63» / «P0…P63».
-fn bit_grid(
-    ui: &mut egui::Ui,
-    id: &str,
-    value: u64,
-    editable: bool,
-    mut on_change: impl FnMut(usize, bool),
-) {
-    ui.scope(|ui| {
-        // Как в оригинале: 16 ячеек по 40 px в ряд, подпись мелким шрифтом.
-        ui.spacing_mut().item_spacing = egui::vec2(2.0, 3.0);
-        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
-        egui::Grid::new(id)
-            .num_columns(16)
-            .spacing([2.0, 3.0])
-            .show(ui, |ui| {
-                for row in 0..4 {
-                    for col in 0..16 {
-                        let index = row * 16 + col;
-                        let mut on = value >> index & 1 == 1;
-                        let prefix = if editable { "Y" } else { "P" };
-                        let response = ui.checkbox(&mut on, format!("{prefix}{index}"));
-                        if editable && response.changed() {
-                            on_change(index, on);
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
-    });
-}
-
-fn code_radios(ui: &mut egui::Ui, code: &mut Code) -> bool {
-    let mut index = match code {
+fn code_index(code: Code) -> i32 {
+    match code {
         Code::Dk => 0,
         Code::Pk => 1,
         Code::Ok => 2,
-    };
-    let mut changed = false;
-    changed |= ui.radio_value(&mut index, 0, "ДК").changed();
-    changed |= ui.radio_value(&mut index, 1, "ПК").changed();
-    changed |= ui.radio_value(&mut index, 2, "ОК").changed();
-    *code = match index {
+    }
+}
+
+fn code_from_index(index: i32) -> Code {
+    match index {
         1 => Code::Pk,
         2 => Code::Ok,
         _ => Code::Dk,
-    };
-    changed
+    }
+}
+
+// -- сохранение снимка ------------------------------------------------------
+
+/// Сохраняет RGBA-снимок Slint в PPM (P6) — без внешних зависимостей.
+fn write_ppm(
+    path: &str,
+    image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+) -> std::io::Result<()> {
+    let width = image.width();
+    let height = image.height();
+    let mut out = Vec::with_capacity((width * height * 3 + 32) as usize);
+    out.extend_from_slice(format!("P6\n{width} {height}\n255\n").as_bytes());
+    for pixel in image.as_slice() {
+        out.extend_from_slice(&[pixel.r, pixel.g, pixel.b]);
+    }
+    std::fs::write(path, out)
 }
 
 // -- разбор введённых чисел -------------------------------------------------
@@ -810,10 +712,7 @@ fn parse_hex(text: &str) -> Option<u32> {
 /// (порт разборщика 0x45A1F4 из SchemKP.exe).
 fn parse_pz(text: &str) -> Option<u32> {
     let trimmed = text.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 8
-        || !trimmed.chars().all(|c| c.is_ascii_hexdigit())
-    {
+    if trimmed.is_empty() || trimmed.len() > 8 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     u32::from_str_radix(trimmed, 16).ok()
@@ -893,52 +792,6 @@ fn parse_code(text: &str, code: Code) -> Option<u32> {
     })
 }
 
-/// Сохраняет снимок окна в формате PPM (P6) — без внешних зависимостей.
-fn write_ppm(path: &str, image: &egui::ColorImage) -> std::io::Result<()> {
-    let [w, h] = image.size;
-    let mut out = Vec::with_capacity(w * h * 3 + 32);
-    out.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
-    for pixel in &image.pixels {
-        out.extend_from_slice(&[pixel.r(), pixel.g(), pixel.b()]);
-    }
-    std::fs::write(path, out)
-}
-
-fn setup_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    for (family, candidates) in [
-        (
-            egui::FontFamily::Proportional,
-            &[
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/usr/share/fonts/TTF/DejaVuSans.ttf",
-                "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-            ][..],
-        ),
-        (
-            egui::FontFamily::Monospace,
-            &[
-                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-                "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-                "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
-            ][..],
-        ),
-    ] {
-        for path in candidates {
-            if let Ok(bytes) = std::fs::read(path) {
-                let name = path.rsplit('/').next().unwrap_or("font").to_owned();
-                fonts.font_data.insert(
-                    name.clone(),
-                    std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-                );
-                fonts.families.entry(family).or_default().insert(0, name);
-                break;
-            }
-        }
-    }
-    ctx.set_fonts(fonts);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,5 +805,49 @@ mod tests {
         assert_eq!(parse_code("-0.5", Code::Pk), Some(0x8000_0000 | 0x4000_0000));
         assert_eq!(parse_code("-0.5", Code::Ok), Some(0x8000_0000 | 0x3FFF_FFFF));
         assert_eq!(parse_code("-0.5", Code::Dk), Some(0xC000_0000));
+        assert_eq!(Source::from_index(0), Some(Source::Hex));
+        assert_eq!(Source::from_index(6), Some(Source::Pz));
+        assert_eq!(Source::from_index(7), None);
+    }
+
+    #[test]
+    fn strobe_rules() {
+        let mut app = AppState::new();
+
+        app.set_strobe(1, true);
+        assert_eq!(app.strobes, STROBE_OCLK);
+
+        // X и Z взаимоисключающие.
+        app.set_strobe(2, true);
+        assert_eq!(app.strobes, STROBE_OCLK | STROBE_X);
+        app.set_strobe(3, true);
+        assert_eq!(app.strobes, STROBE_OCLK | STROBE_Z);
+
+        // Снятие X/Z локально снимает уровень (в плату не пишется).
+        app.set_strobe(2, false);
+        assert_eq!(app.strobes, STROBE_OCLK | STROBE_Z);
+
+        // Reset гасит OCLK/X/Z.
+        app.set_strobe(0, true);
+        assert_eq!(app.strobes, STROBE_RESET);
+        app.set_strobe(0, false);
+        assert_eq!(app.strobes, 0);
+    }
+
+    #[test]
+    fn y_bits_update_model() {
+        let mut app = AppState::new();
+        app.set_y_bit(3, true);
+        assert_eq!(app.y, 1 << 3);
+        assert_eq!(app.y_model.row_data(3), Some(true));
+
+        app.set_y_bit(3, false);
+        assert_eq!(app.y, 0);
+        assert_eq!(app.y_model.row_data(3), Some(false));
+
+        app.set_y_bit(1, true);
+        app.reset_y();
+        assert_eq!(app.y, 0);
+        assert_eq!(app.y_model.row_data(1), Some(false));
     }
 }

@@ -16,9 +16,14 @@ EP3C5E144C8N).
 - Прошивка ПЛИС: JTAG ID `0x020F10DD`, `Configuration succeeded`.
 - Найден и устранён дефект: инструмент не сбрасывал FT245R в FIFO-режим
   (`FT_SetBitMode(0xFF, RESET)`), из-за чего мост молчал после
-  `jtagd`/Quartus. Исправление — в `src/usb.rs`.
-- Планируется вынос в отдельный репозиторий с ядром `schemkp-core` и
-  UI на Slint; **пока не реализовано** — см. `modernization.md`.
+  `jtagd`/Quartus. Исправление — в `crates/schemkp-core/src/usb.rs`.
+- Инструмент вынесен в отдельный репозиторий `schemkp-gui`: ядро
+  `schemkp-core`, интерфейс на Slint 1.19, лицензия GPL-3.0-only.
+- Сборка/запуск — из корня этого репозитория (см. корневой `README.md`);
+  прошивка и проверка перемычек по-прежнему выполняются в lab1.
+- Slint-версия проверена `cargo test`, `cargo build --release`, `--smoke`,
+  `--screenshot` и `--status` без платы; на живой плате в этом окружении не
+  прогонялась — плата была отключена.
 
 ## Документы
 
@@ -29,23 +34,25 @@ EP3C5E144C8N).
 | `modernization.md` | обсуждение модернизации: egui/iced/Slint/GPUI/Tauri, план отдельного репозитория |
 | `defense.md` | как защитить лабу: демонстрация, вопросы преподавателя, слабые места |
 
-## Быстрый старт (текущие пути)
+## Быстрый старт (этот репозиторий)
 
 ```bash
-cd labs/FPGA/lab1
-source ../.env
+cd schemkp-gui
+cargo build --release
 
 # Перемычки (а): TYPE замкнут (оба контакта), MODE — ближняя к USB пара.
-./scripts/program.sh
-
+# Прошивка выполняется скриптом lab1: ./scripts/program.sh
 # Переставить (б): TYPE открыт (колпачок на одной ножке),
 # MODE — дальняя от USB пара. НЕ нажимать RESET, НЕ выдёргивать USB.
-./scripts/program.sh --probe
 
-./tools/schemkp-gui/target/release/schemkp-gui --status
-./tools/schemkp-gui/target/release/schemkp-gui --cell-test
-./tools/schemkp-gui/target/release/schemkp-gui          # GUI
+./target/release/schemkp-gui --status
+./target/release/schemkp-gui --cell-test
+./target/release/schemkp-gui          # GUI
 ```
+
+Проверка перемычек через `program.sh --probe` и сама прошивка остаются в
+репозитории CompSci (`labs/FPGA/lab1`); инструмент может подключаться к
+нему как submodule.
 
 ## Ключевые факты
 

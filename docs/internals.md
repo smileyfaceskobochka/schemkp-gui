@@ -75,7 +75,7 @@ FT_Purge(handle, 3)              // очистка RX и TX
 Это видно в дизассемблере: вызовы `FT_SetBitMode` и `FT_Purge` вокруг
 открытия устройства.
 
-**Исправление.** В `src/usb.rs` добавлен тот же сброс:
+**Исправление.** В `crates/schemkp-core/src/usb.rs` добавлен тот же сброс:
 
 ```rust
 dev.set_bitmode(0xFF, BitMode::Reset)
@@ -125,21 +125,24 @@ dev.set_bitmode(0xFF, BitMode::Reset)
 - `X` и `Z` взаимоисключающие; сбрасываются автоматически по следующему
   спаду `OCLK`.
 
-## 6. Архитектура инструмента (текущая, egui)
+## 6. Архитектура инструмента (текущая, Slint)
 
 ```text
-src/main.rs   — аргументы (--status/--cell-test/--smoke/--screenshot), запуск окна
-src/usb.rs    — FT245R: открытие, сброс bitmode, чтение/запись
-src/bridge.rs — протокол, регистры, форматирование чисел (hex/dec/bin/ПК/ОК/ДК/ПЗ)
-src/cli.rs    — headless: дамп регистров, таблица истинности
-src/app.rs    — окно egui: поля, сетки Y/P, стробы, флаги, опрос моста раз в 100 мс
+Cargo.toml                     — workspace
+crates/schemkp-core/src/usb.rs    — FT245R: открытие, сброс bitmode, чтение/запись
+crates/schemkp-core/src/bridge.rs — протокол, регистры, форматирование чисел (hex/dec/bin/ПК/ОК/ДК/ПЗ)
+crates/schemkp-ui/src/main.rs     — аргументы (--status/--cell-test/--smoke/--screenshot), запуск окна
+crates/schemkp-ui/src/cli.rs      — headless: дамп регистров, таблица истинности
+crates/schemkp-ui/src/app.rs      — логика окна: поля, Y/P, стробы, флаги, опрос моста раз в 100 мс
+crates/schemkp-ui/ui/app.slint    — раскладка интерфейса (Slint, стиль fluent)
 ```
 
-Размер — около 1.8 тыс. строк. `--status`/`--cell-test` не создают окно и
-используются `scripts/program.sh --probe`. GUI опрашивает мост раз в
-100 мс; CLI ждёт ответа до 300 мс.
+Ядро `schemkp-core` не зависит от GUI: протокол и USB-доступ используются
+и окном, и автономными сценариями. `--status`/`--cell-test` не создают
+окно и используются `scripts/program.sh --probe`. GUI опрашивает мост раз
+в 100 мс; CLI ждёт ответа до 300 мс.
 
-Альтернативы и план выноса ядра/перехода на Slint — в
+История решения о выносе ядра и переходе с egui на Slint — в
 `modernization.md`.
 
 ## 7. Выводы ПЛИС (из `constraints/lr1_pins.qsf`)

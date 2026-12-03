@@ -14,7 +14,7 @@ Quartus (`fpga/`) лежат в репозитории CompSci, каталог `
 - [ ] `docs/evidence/` — логи и скриншоты.
 - [ ] Quartus с открытым проектом `lr1` (RTL Viewer, Compilation Report,
       Programmer).
-- [ ] `source ../.env`; бинарник `tools/schemkp-gui/target/release/schemkp-gui`.
+- [ ] `source ../.env`; бинарник `target/release/schemkp-gui` (в lab1 — через submodule `tools/schemkp-gui`).
 - [ ] Методичка (шаг 19, разделы 2.4/2.5) — для вопросов про интерфейс.
 - [ ] Запасной колпачок/пинцет для перемычек (не обязательно).
 
@@ -167,7 +167,7 @@ SystemVerilog вместо `.bdf`; PLL и `USBBridge` — из заготовк�
 Вынести протокол в отдельное ядро `schemkp-core`, сделать UI на Slint с
 мастером подключения и профилями ЛР-1/4/5, автотесты, упаковку
 (бинарник, `.desktop`, udev). Это уже зафиксировано в
-`tools/schemkp-gui/docs/modernization.md`.
+`docs/modernization.md` этого репозитория.
 
 ## 5. Слабые места и честные ответы
 

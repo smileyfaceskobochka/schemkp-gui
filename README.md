@@ -27,25 +27,31 @@ CompSci и использовал egui. Этот репозиторий — са
 ## Сборка и запуск
 
 Требуется Rust (edition 2021) и системные библиотеки для окна (на Linux —
-обычный набор X11/Wayland + OpenGL, как для любого GUI на Rust).
+обычный набор X11/Wayland + OpenGL, как для любого GUI на Rust). UI собран
+на Slint 1.19 (стиль fluent), USB — на `ftdi-nusb`/`nusb`, без C-библиотек.
 
 ```bash
 cargo build --release
 ./target/release/schemkp-gui            # окно интерфейса
 ```
 
-Полезные режимы без окна (не требуют дисплея):
+Режимы без окна (дисплей не нужен):
 
 ```bash
 ./target/release/schemkp-gui --status      # дамп регистров моста
 ./target/release/schemkp-gui --cell-test   # 16 наборов таблицы истинности
-./target/release/schemkp-gui --smoke       # открыть и сразу закрыть окно
-./target/release/schemkp-gui --screenshot FILE.ppm   # снимок окна
 ```
 
 `--status` и `--cell-test` возвращают код 1, если плата не найдена или мост
 не отвечает; паники при отсутствии платы быть не должно. `--status`
 используется скриптом `program.sh --probe` в lab1.
+
+Проверка самого окна (нужен дисплей):
+
+```bash
+./target/release/schemkp-gui --smoke                 # открыть и сразу закрыть
+./target/release/schemkp-gui --screenshot FILE.ppm   # снимок окна (PPM)
+```
 
 ## Стенд и перемычки
 

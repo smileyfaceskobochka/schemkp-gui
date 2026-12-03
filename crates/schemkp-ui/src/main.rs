@@ -8,7 +8,8 @@
 mod app;
 mod cli;
 
-use eframe::egui;
+slint::include_modules!();
+
 
 /// Действие автономного режима, выполняется без создания окна.
 enum Headless {
@@ -16,7 +17,7 @@ enum Headless {
     CellTest,
 }
 
-fn main() -> eframe::Result<()> {
+fn main() -> Result<(), slint::PlatformError> {
     let mut args = std::env::args().skip(1);
     let mut smoke = false;
     let mut screenshot = None;
@@ -41,17 +42,6 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Схемотехника ЭВМ. Синтез ОЧ АЛУ — SchemKP (Linux)")
-            .with_inner_size([960.0, 660.0])
-            .with_min_inner_size([880.0, 600.0]),
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "schemkp-gui",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, smoke, screenshot)))),
-    )
+    let ui = AppWindow::new()?;
+    app::run(ui, smoke, screenshot)
 }

@@ -120,7 +120,7 @@ USB-кабель, питание, положение `MODE`, затем «Пер
 ### Автоматически
 
 ```bash
-./tools/schemkp-gui/target/release/schemkp-gui --cell-test
+./target/release/schemkp-gui --cell-test
 ```
 
 Инструмент перебирает все 16 наборов `a`, `b`, `x`, `y`: пишет `BusIn` и
