@@ -166,7 +166,6 @@ schemkp-gui           # из терминала
 - `docs/usage.md` — работа с интерфейсом, ЛР-1 шаг за шагом, CLI.
 - `docs/internals.md` — FT245R, перемычки, протокол, регистры, bitmode.
 - `docs/modernization.md` — история решения о выносе ядра и переходе на Slint.
-- `docs/defense.md` — материалы к защите ЛР-1.
 - `docs/README.md` — обзор документации.
 
 ## Лицензия
