@@ -138,6 +138,10 @@ cargo build --release
   **WinUSB-совместимый драйвер**: установить его через **Zadig** (WinUSB)
   или libusbK. Штатные FTDI **D2XX/VCP не подходят** — `nusb` не работает
   через них.
+- Quartus Programmer использует **ту же** FT245R через FTDI-драйвер.
+  Перед проверкой инструмента переключите устройство на WinUSB (Zadig),
+  после — верните FTDI-драйвер программатору: одновременно два драйвера
+  не работают.
 - Slint собирается на Windows (MSVC toolchain); `slint-build` компилирует
   `.slint` во время `cargo build`.
 
