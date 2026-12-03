@@ -38,7 +38,8 @@ CompSci и использовал egui. Этот репозиторий — са
 
 Требуется Rust (edition 2021) и системные библиотеки для окна (на Linux —
 обычный набор X11/Wayland + OpenGL, как для любого GUI на Rust). UI собран
-на Slint 1.19 (стиль fluent), USB — на `ftdi-nusb`/`nusb`, без C-библиотек.
+на Slint 1.19 (стиль fluent). USB: Linux — `ftdi-nusb`/`nusb` (без C-библиотек),
+Windows — FTDI D2XX (тот же драйвер, что у Quartus/SchemKP).
 
 ```bash
 cargo build --release
@@ -147,18 +148,18 @@ schemkp-gui           # из терминала
 
 ## Windows
 
-- USB-доступ идёт через `nusb` (Rust), поэтому для FT245R нужен
-  **WinUSB-совместимый драйвер**: установить его через **Zadig** (WinUSB)
-  или libusbK. Штатные FTDI **D2XX/VCP не подходят** — `nusb` не работает
-  через них.
-- Quartus Programmer использует **ту же** FT245R через FTDI-драйвер.
-  Перед проверкой инструмента переключите устройство на WinUSB (Zadig),
-  после — верните FTDI-драйвер программатору: одновременно два драйвера
-  не работают.
+- Для FT245R используется **FTDI D2XX** — тот же драйвер, что у Quartus
+  Programmer и штатной `SchemKP.exe`. WinUSB/Zadig не нужны.
+- Нужна user-mode DLL: `ftd2xx64.dll` для 64-битной сборки или
+  `ftd2xx.dll` для 32-битной. Положите её рядом с `schemkp-gui.exe` или
+  в `PATH`. 32-битная DLL из комплекта SchemKP подходит для 32-битной
+  сборки; для 64-битной возьмите 64-битную DLL из пакета FTDI D2XX.
 - Slint собирается на Windows (MSVC toolchain); `slint-build` компилирует
   `.slint` во время `cargo build`.
 - Быстрый запуск после сборки: `packaging\run-windows.bat` (соберёт release
   и запустит).
+- Windows-бэкенд реализован и прошёл проверку типов; живой прогон —
+  после сборки на Windows.
 
 ## Документация
 

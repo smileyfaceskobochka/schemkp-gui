@@ -5,5 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Ядро schemkp-gui: FT245R и протокол USBBridge стенда miniDiLaB-CIII"
 
-[dependencies]
+[target.'cfg(not(windows))'.dependencies]
+# Linux: прямой доступ к FT245R через nusb (usbfs), без C-библиотек.
 ftdi-nusb = { version = "0.3", features = ["smol"] }
+
+[target.'cfg(windows)'.dependencies]
+# Windows: drop-in через FTDI D2XX — тот же драйвер, что у Quartus/SchemKP.
+libloading = "0.8"
