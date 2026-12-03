@@ -19,6 +19,7 @@ use ftdi_nusb::{BitMode, Error as FtdiError};
 use std::time::Duration;
 
 #[cfg(windows)]
+#[path = "d2xx.rs"]
 mod d2xx;
 
 /// Пары VID:PID, под которыми стенд виден в системе: обычная FT245R и её
