@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SchemKP — miniDiLaB-CIII
+GenericName=FPGA USB interface
+Comment=USB-интерфейс стенда miniDiLaB-CIII (замена SchemKP.exe)
+Exec=@BIN@
+Icon=schemkp-gui
+Terminal=false
+Categories=Development;Electronics;
+Keywords=FPGA;USB;SchemKP;miniDiLaB;ПЛИС;
+StartupNotify=true

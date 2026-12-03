@@ -63,6 +63,19 @@ cargo build --release
 ./target/release/schemkp-gui --screenshot FILE.ppm   # снимок окна (PPM)
 ```
 
+## Установка и лёгкий запуск (Linux)
+
+```bash
+./install.sh          # ~/.local/bin + меню приложений + иконка
+schemkp-gui           # из терминала
+# или из меню «SchemKP — miniDiLaB-CIII»
+./run.sh              # запуск из репозитория без установки
+```
+
+`install.sh` не требует sudo: бинарник, `.desktop` и иконка ставятся в
+`~/.local`; udev-правило для `09fb:6001` на большинстве систем уже есть,
+иначе скрипт подскажет команду.
+
 ## Стенд и перемычки
 
 Стенд: Cyclone III EP3C5E144C8N, 25 МГц, 8 светодиодов, 8 переключателей,
@@ -144,6 +157,8 @@ cargo build --release
   не работают.
 - Slint собирается на Windows (MSVC toolchain); `slint-build` компилирует
   `.slint` во время `cargo build`.
+- Быстрый запуск после сборки: `packaging\run-windows.bat` (соберёт release
+  и запустит).
 
 ## Документация
 

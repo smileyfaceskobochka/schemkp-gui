@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#0f172a"/>
+  <g stroke="#38bdf8" stroke-width="4" stroke-linecap="round">
+    <line x1="18" y1="44" x2="28" y2="44"/>
+    <line x1="18" y1="64" x2="28" y2="64"/>
+    <line x1="18" y1="84" x2="28" y2="84"/>
+    <line x1="100" y1="44" x2="110" y2="44"/>
+    <line x1="100" y1="64" x2="110" y2="64"/>
+    <line x1="100" y1="84" x2="110" y2="84"/>
+    <line x1="44" y1="18" x2="44" y2="28"/>
+    <line x1="64" y1="18" x2="64" y2="28"/>
+    <line x1="84" y1="18" x2="84" y2="28"/>
+    <line x1="44" y1="100" x2="44" y2="110"/>
+    <line x1="64" y1="100" x2="64" y2="110"/>
+    <line x1="84" y1="100" x2="84" y2="110"/>
+  </g>
+  <rect x="28" y="28" width="72" height="72" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="4"/>
+  <text x="64" y="80" text-anchor="middle" font-family="DejaVu Sans, sans-serif"
+        font-size="42" font-weight="bold" fill="#38bdf8">S</text>
+</svg>
