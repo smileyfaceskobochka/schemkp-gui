@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#334155"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: 'DejaVu Sans', sans-serif; fill: #1e293b; }
+    .title { font-size: 14px; font-weight: bold; }
+    .sub { font-size: 11px; fill: #475569; }
+    .label { font-size: 10px; fill: #475569; }
+    .box { fill: #eef2ff; stroke: #475569; stroke-width: 1.2; rx: 8; }
+    .box2 { fill: #f0fdf4; stroke: #475569; stroke-width: 1.2; rx: 8; }
+    .wire { stroke: #334155; stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
+  </style>
+
+  <rect class="box" x="20" y="30" width="200" height="80"/>
+  <text class="title" x="120" y="60" text-anchor="middle">schemkp-ui</text>
+  <text class="sub" x="120" y="80" text-anchor="middle">Slint (GUI)</text>
+  <text class="sub" x="120" y="96" text-anchor="middle">модели Y/P, поля, стробы</text>
+
+  <rect class="box" x="20" y="170" width="200" height="70"/>
+  <text class="title" x="120" y="198" text-anchor="middle">schemkp-cli</text>
+  <text class="sub" x="120" y="216" text-anchor="middle">--status / --cell-test</text>
+  <text class="sub" x="120" y="232" text-anchor="middle">без окна</text>
+
+  <rect class="box" x="280" y="30" width="170" height="80"/>
+  <text class="title" x="365" y="60" text-anchor="middle">nusb / ftdi-nusb</text>
+  <text class="sub" x="365" y="80" text-anchor="middle">чистый Rust,</text>
+  <text class="sub" x="365" y="96" text-anchor="middle">без C-библиотек</text>
+
+  <rect class="box" x="510" y="30" width="150" height="80"/>
+  <text class="title" x="585" y="60" text-anchor="middle">FT245R</text>
+  <text class="sub" x="585" y="80" text-anchor="middle">USB ↔ FIFO</text>
+  <text class="sub" x="585" y="96" text-anchor="middle">09fb:6001</text>
+
+  <rect class="box2" x="720" y="30" width="160" height="80"/>
+  <text class="title" x="800" y="60" text-anchor="middle">USBBridge</text>
+  <text class="sub" x="800" y="80" text-anchor="middle">VHDL, ПЛИС</text>
+  <text class="sub" x="800" y="96" text-anchor="middle">регистры и стробы</text>
+
+  <rect class="box2" x="720" y="170" width="160" height="80"/>
+  <text class="title" x="800" y="200" text-anchor="middle">ячейка / АЛУ</text>
+  <text class="sub" x="800" y="220" text-anchor="middle">BusIn, Y, стробы</text>
+  <text class="sub" x="800" y="236" text-anchor="middle">BusOut, P, флаги</text>
+
+  <line class="wire" x1="220" y1="70" x2="274" y2="70"/>
+  <line class="wire" x1="450" y1="70" x2="504" y2="70"/>
+  <line class="wire" x1="660" y1="70" x2="714" y2="70"/>
+  <text class="label" x="687" y="62" text-anchor="middle">FIFO</text>
+
+  <line class="wire" x1="800" y1="110" x2="800" y2="164"/>
+  <text class="label" x="806" y="138">BusIn, Y, стробы</text>
+
+  <line class="wire" x1="770" y1="170" x2="770" y2="116"/>
+  <text class="label" x="694" y="148" text-anchor="end">BusOut, P, флаги</text>
+
+  <polyline class="wire" points="220,205 365,205 365,116"/>
+  <text class="label" x="250" y="198">CLI</text>
+</svg>

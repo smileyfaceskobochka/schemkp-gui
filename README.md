@@ -24,6 +24,16 @@ docs/                      # документация (импортирован�
 CompSci и использовал egui. Этот репозиторий — самостоятельная версия с
 вынесенным ядром `schemkp-core` и интерфейсом на Slint.
 
+## Документация и отчёт
+
+- [`docs/report.pdf`](docs/report.pdf) — отчёт по программному обеспечению:
+  анализ `SchemKP.exe`, архитектура, протокол `USBBridge`, дефект FT245R,
+  проверка на стенде.
+- [`docs/usage.md`](docs/usage.md) — использование, лабы, CLI.
+- [`docs/internals.md`](docs/internals.md) — протокол, регистры, перемычки.
+- [`docs/defense.md`](docs/defense.md) — защита ЛР-1.
+- [`docs/modernization.md`](docs/modernization.md) — история решения и план.
+
 ## Сборка и запуск
 
 Требуется Rust (edition 2021) и системные библиотеки для окна (на Linux —
