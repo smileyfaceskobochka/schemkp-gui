@@ -3,7 +3,7 @@
 //! Сценарии повторяют прежний `schemkp.py`: дамп всех регистров моста и
 //! исчерпывающая проверка ячейки на стенде.
 
-use crate::bridge::{
+use schemkp_core::bridge::{
     Bridge, FLAG_NAMES, REG_BUSIN, REG_BUSOUT, REG_FLAGS, REG_MODE, REG_P, REG_STROBES, REG_Y,
     STROBE_OCLK, STROBE_Z,
 };

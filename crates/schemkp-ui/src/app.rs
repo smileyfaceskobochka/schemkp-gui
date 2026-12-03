@@ -6,7 +6,7 @@
 //! кнопки. Обмен идёт асинхронно: запись отправляется сразу, ответ моста
 //! забирается таймером раз в 100 мс.
 
-use crate::bridge::{
+use schemkp_core::bridge::{
     fmt_bin, fmt_dec, fmt_dk, fmt_hex, fmt_ok, fmt_pk, fmt_pz, Bridge, Code, FieldOrder, PzFormat,
     FLAG_NAMES, STROBE_OCLK, STROBE_RESET, STROBE_X, STROBE_Z,
 };

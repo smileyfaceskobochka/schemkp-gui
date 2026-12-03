@@ -2703,11 +2703,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "schemkp-gui"
+name = "schemkp-core"
+version = "0.2.0"
+dependencies = [
+ "ftdi-nusb",
+]
+
+[[package]]
+name = "schemkp-ui"
 version = "0.2.0"
 dependencies = [
  "eframe",
- "ftdi-nusb",
+ "schemkp-core",
 ]
 
 [[package]]

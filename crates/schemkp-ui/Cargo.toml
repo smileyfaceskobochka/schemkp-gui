@@ -1,0 +1,14 @@
+[package]
+name = "schemkp-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Интерфейс schemkp-gui для стенда miniDiLaB-CIII"
+
+[[bin]]
+name = "schemkp-gui"
+path = "src/main.rs"
+
+[dependencies]
+schemkp-core = { path = "../schemkp-core" }
+eframe = "0.36"

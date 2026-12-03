@@ -1,0 +1,9 @@
+[package]
+name = "schemkp-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ядро schemkp-gui: FT245R и протокол USBBridge стенда miniDiLaB-CIII"
+
+[dependencies]
+ftdi-nusb = { version = "0.3", features = ["smol"] }

@@ -6,9 +6,7 @@
 //! Проверка запуска без платы: ./target/release/schemkp-gui --smoke
 
 mod app;
-mod bridge;
 mod cli;
-mod usb;
 
 use eframe::egui;
 
