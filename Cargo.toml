@@ -1,0 +1,12 @@
+[package]
+name = "schemkp-gui"
+version = "0.2.0"
+edition = "2021"
+description = "Linux replacement for SchemKP.exe — immediate-mode GUI for the miniDiLaB-CIII USB bridge"
+
+[dependencies]
+eframe = "0.36"
+ftdi-nusb = { version = "0.3", features = ["smol"] }
+
+[profile.release]
+opt-level = 2
